@@ -1,0 +1,19 @@
+{
+  "serial": {
+    "tag": "$T",
+    "delimiter": ",",
+    "checksum": "xor"
+  },
+  "fields": [
+    { "index": 0, "json": "t_ms",       "type": "int" },
+    { "index": 1, "json": "adc",        "type": "int" },
+    { "index": 2, "json": "pwm_duty",   "type": "float", "scale": 0.001 },
+    { "index": 3, "json": "accel_g.x",  "type": "float", "scale": 0.00048828125 },
+    { "index": 4, "json": "accel_g.y",  "type": "float", "scale": 0.00048828125 },
+    { "index": 5, "json": "accel_g.z",  "type": "float", "scale": 0.00048828125 },
+    { "index": 6, "json": "gyro_dps.x", "type": "float", "scale": 0.0609756 },
+    { "index": 7, "json": "gyro_dps.y", "type": "float", "scale": 0.0609756 },
+    { "index": 8, "json": "gyro_dps.z", "type": "float", "scale": 0.0609756 },
+    { "index": 9, "json": "imu_errors", "type": "int" }
+  ]
+}
