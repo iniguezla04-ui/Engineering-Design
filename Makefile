@@ -24,7 +24,7 @@ ifdef PWM_SWEEP_STEP_MS
 CFLAGS += -DPWM_SWEEP_STEP_MS=$(PWM_SWEEP_STEP_MS)
 endif
 
-LDFLAGS=-T $(STARTUP_DIR)/STM32F103C8T6.ld --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -lc -lgcc
+LDFLAGS=-T $(STARTUP_DIR)/STM32F103C8T6.ld --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -lc -lm -lgcc
 
 SRC_DIR=src
 BIN_DIR=build/bin
