@@ -4,13 +4,11 @@
 #include "clockConfig.h"
 #include "peripheralInit.h"
 #include "imu.h"
+#include "throttle.h"
 #include "printf.h"
 
 #define PRINT_PERIOD_MS 100   // status line rate (10 Hz)
 #define IMU_DIVIDER     10    // IMU read every 10 TIM2 ticks -> 100 Hz
-#define PITCH_DEADBAND_CDEG       200
-#define PITCH_TRIM_PERCENT_PER_DEG 3
-#define PITCH_TRIM_LIMIT_PERCENT   50
 
 #ifndef PWM_SWEEP_STEP_MS
 #define PWM_SWEEP_STEP_MS 50  // sweep test: ms per 1% step (10 s per full cycle)
@@ -66,16 +64,21 @@ int main(void) {
         imu_sample_t s;
         uint32_t nimu = imu_get(&s);
         int16_t pitch_cdeg = imu_pitch_cdeg();
+        int16_t fwd_mg = imu_fwd_accel_mg();
+        throttle_status_t th;
+        throttle_get_status(&th);
 
         uint32_t ccr  = __HAL_TIM_GET_COMPARE(&htim2, TIM_CHANNEL_2);
         uint32_t duty = ccr * 1000U / (__HAL_TIM_GET_AUTORELOAD(&htim2) + 1U);   // per mille
 
         const uint32_t scale = 1000U / PRINT_PERIOD_MS;   // counts per period -> Hz
         printf("t=%lu tim=%luHz lat<=%uus | adc8=%4u adc9=%4u (%luHz each) "
-               "pitch=%d cdeg pwm=%lu.%lu%% | "
+               "pitch=%d cdeg fwd=%d mg | tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
                "a=%6d %6d %6d g=%6d %6d %6d (%luHz err=%lu)\r\n",
                HAL_GetTick(), (ticks - last_ticks) * scale, lat,
-               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, duty / 10, duty % 10,
+               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg,
+               th.target_pm / 10, th.target_pm % 10, th.duty_pm / 10, th.duty_pm % 10,
+               th.trim_percent, th.accel_limited ? " LIM" : "", duty / 10, duty % 10,
                s.ax, s.ay, s.az, s.gx, s.gy, s.gz,
                (nimu - last_imu) * scale, imu_errors());
 
@@ -96,7 +99,6 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     if (lat > tim_latency_max) tim_latency_max = lat;
     tim_ticks++;
 
-    // Pressure sets base duty; pitch applies a bounded grade trim.
 #if defined(PWM_TEST_SWEEP)
     // Scope test build: triangle sweep 0% -> 100% -> 0% in 1% steps, ADC ignored.
     // One step every PWM_SWEEP_STEP_MS ticks (1 tick = 1 ms), 200 steps per cycle.
@@ -107,22 +109,11 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     // Scope test build: fixed duty in percent, ADC ignored
     uint32_t ccr = ((uint32_t)(PWM_TEST_DUTY) * (__HAL_TIM_GET_AUTORELOAD(htim) + 1U)) / 100U;
 #else
+    // Pressure (PB0) is shaped, pitch-trimmed and ramped in throttle.c.
+    // CCR2 is preloaded, so the new duty takes effect at the next period boundary.
     const uint32_t pwm_period = __HAL_TIM_GET_AUTORELOAD(htim) + 1U;
-    const int32_t pitch = imu_pitch_cdeg();
-    const int32_t abs_pitch = pitch < 0 ? -pitch : pitch;
-    int32_t trim_percent = 0;
-    if (abs_pitch > PITCH_DEADBAND_CDEG) {
-        trim_percent = (abs_pitch - PITCH_DEADBAND_CDEG) *
-                       PITCH_TRIM_PERCENT_PER_DEG / 100;
-        if (trim_percent > PITCH_TRIM_LIMIT_PERCENT) {
-            trim_percent = PITCH_TRIM_LIMIT_PERCENT;
-        }
-        if (pitch < 0) trim_percent = -trim_percent;
-    }
-
-    uint32_t ccr = ((uint32_t)adc_in8 * pwm_period) / 4096U;
-    ccr = (ccr * (uint32_t)(100 + trim_percent)) / 100U;
-    if (ccr > pwm_period) ccr = pwm_period;
+    uint16_t duty_pm = throttle_update(adc_in8, imu_pitch_cdeg(), imu_fwd_accel_mg());
+    uint32_t ccr = (uint32_t)duty_pm * pwm_period / 1000U;
 #endif
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_2, ccr);
 

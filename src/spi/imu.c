@@ -29,6 +29,9 @@ extern SPI_HandleTypeDef hspi1;
 #define PITCH_ACCEL_SIGN             1.0f  // +X points forward; positive means nose-up
 #define PITCH_GYRO_SIGN             -1.0f  // +Y rotation is nose-down for this axis convention
 #define RAD_TO_DEG                  57.2957795f
+#define DEG_TO_RAD                   0.0174532925f
+#define FWD_ACCEL_FILTER_ALPHA       0.90f  // low-pass at 100 Hz -> ~95 ms time constant
+#define FWD_ACCEL_LIMIT_G            2.0f   // clamp so int16 milli-g can't overflow
 
 static uint8_t tx[BURST_LEN];
 static uint8_t rx[BURST_LEN];
@@ -40,6 +43,8 @@ static volatile int16_t pitch_cdeg;
 static volatile uint32_t pitch_sample_tick;
 static volatile uint8_t pitch_initialized;
 static float pitch_estimate_deg;
+static volatile int16_t fwd_accel_mg;
+static float fwd_accel_g;
 
 static inline void cs_low(void)  { HAL_GPIO_WritePin(CS_PORT, CS_PIN, GPIO_PIN_RESET); }
 static inline void cs_high(void) { HAL_GPIO_WritePin(CS_PORT, CS_PIN, GPIO_PIN_SET); }
@@ -114,6 +119,17 @@ static void update_pitch(const imu_sample_t *sample)
     if (pitch_estimate_deg > 45.0f) pitch_estimate_deg = 45.0f;
     if (pitch_estimate_deg < -45.0f) pitch_estimate_deg = -45.0f;
     pitch_cdeg = (int16_t)(pitch_estimate_deg * 100.0f);
+
+    // Forward acceleration with gravity removed. On a slope the X axis also sees
+    // g*sin(pitch) (same sign convention as accel_pitch above), so subtract it.
+    const float fwd_raw_g = PITCH_ACCEL_SIGN * ax / ACCEL_LSB_PER_G -
+                            sinf(pitch_estimate_deg * DEG_TO_RAD);
+    fwd_accel_g = FWD_ACCEL_FILTER_ALPHA * fwd_accel_g +
+                  (1.0f - FWD_ACCEL_FILTER_ALPHA) * fwd_raw_g;
+    if (fwd_accel_g >  FWD_ACCEL_LIMIT_G) fwd_accel_g =  FWD_ACCEL_LIMIT_G;
+    if (fwd_accel_g < -FWD_ACCEL_LIMIT_G) fwd_accel_g = -FWD_ACCEL_LIMIT_G;
+    fwd_accel_mg = (int16_t)(fwd_accel_g * 1000.0f);
+
     pitch_sample_tick = HAL_GetTick();
 }
 
@@ -165,6 +181,19 @@ int16_t imu_pitch_cdeg(void)
 
     if (!initialized || (HAL_GetTick() - sample_tick) > PITCH_STALE_TIMEOUT_MS) return 0;
     return pitch;
+}
+
+int16_t imu_fwd_accel_mg(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    int16_t accel = fwd_accel_mg;
+    uint32_t sample_tick = pitch_sample_tick;
+    uint8_t initialized = pitch_initialized;
+    __set_PRIMASK(primask);
+
+    if (!initialized || (HAL_GetTick() - sample_tick) > PITCH_STALE_TIMEOUT_MS) return 0;
+    return accel;
 }
 
 uint32_t imu_errors(void) { return error_count; }

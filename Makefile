@@ -24,6 +24,14 @@ ifdef PWM_SWEEP_STEP_MS
 CFLAGS += -DPWM_SWEEP_STEP_MS=$(PWM_SWEEP_STEP_MS)
 endif
 
+# Hold the throttle ramp while IMU forward acceleration exceeds this many milli-g.
+# Off by default: check that fwd= on the status line is positive when the board
+# speeds up before enabling it.
+#   make clean && make flash ACCEL_LIMIT_MG=250
+ifdef ACCEL_LIMIT_MG
+CFLAGS += -DACCEL_LIMIT_MG=$(ACCEL_LIMIT_MG)
+endif
+
 LDFLAGS=-T $(STARTUP_DIR)/STM32F103C8T6.ld --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -lc -lm -lgcc
 
 SRC_DIR=src
