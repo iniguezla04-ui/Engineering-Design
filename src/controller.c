@@ -24,6 +24,16 @@
 #error "PWM_MAX_DUTY_PM is per mille and must be <= 1000"
 #endif
 
+/* Lower duty limit, per mille, applied to every mode. Zero throttle outputs this
+ * instead of 0%, so the ESC capture never sees a DC-low signal either.
+ * Override: make PWM_MIN_DUTY_PM=30 */
+#ifndef PWM_MIN_DUTY_PM
+#define PWM_MIN_DUTY_PM 20
+#endif
+#if PWM_MIN_DUTY_PM >= PWM_MAX_DUTY_PM
+#error "PWM_MIN_DUTY_PM must be below PWM_MAX_DUTY_PM"
+#endif
+
 extern TIM_HandleTypeDef htim2;
 extern ADC_HandleTypeDef hadc1;
 
@@ -126,7 +136,9 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     uint32_t ccr = (uint32_t)duty_pm * pwm_period / 1000U;
 #endif
     const uint32_t ccr_max = (uint32_t)(PWM_MAX_DUTY_PM) * (__HAL_TIM_GET_AUTORELOAD(htim) + 1U) / 1000U;
+    const uint32_t ccr_min = (uint32_t)(PWM_MIN_DUTY_PM) * (__HAL_TIM_GET_AUTORELOAD(htim) + 1U) / 1000U;
     if (ccr > ccr_max) ccr = ccr_max;
+    if (ccr < ccr_min) ccr = ccr_min;
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_2, ccr);
 
     if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_dma_values, 2U) != HAL_OK) Error_Handler();

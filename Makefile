@@ -29,6 +29,11 @@ endif
 ifdef PWM_MAX_DUTY_PM
 CFLAGS += -DPWM_MAX_DUTY_PM=$(PWM_MAX_DUTY_PM)
 endif
+# Floor on PWM duty in per mille (default 20 = 2%), so zero throttle isn't DC-low:
+#   make clean && make flash PWM_MIN_DUTY_PM=30
+ifdef PWM_MIN_DUTY_PM
+CFLAGS += -DPWM_MIN_DUTY_PM=$(PWM_MIN_DUTY_PM)
+endif
 
 # Hold the throttle ramp while IMU forward acceleration exceeds this many milli-g.
 # Off by default: check that fwd= on the status line is positive when the board
