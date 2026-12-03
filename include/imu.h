@@ -21,6 +21,13 @@ void imu_start_read(void);
 /* Copies the latest sample; returns the number of samples read so far. */
 uint32_t imu_get(imu_sample_t *out);
 
+/* Complementary-filter pitch estimate in centidegrees; stale data returns 0. */
+int16_t imu_pitch_cdeg(void);
+
+/* Low-passed forward acceleration in milli-g with gravity removed using the
+ * pitch estimate (positive = speeding up). Stale data returns 0. */
+int16_t imu_fwd_accel_mg(void);
+
 /* Number of SPI errors (e.g. overrun) seen so far. */
 uint32_t imu_errors(void);
 

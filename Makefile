@@ -24,7 +24,25 @@ ifdef PWM_SWEEP_STEP_MS
 CFLAGS += -DPWM_SWEEP_STEP_MS=$(PWM_SWEEP_STEP_MS)
 endif
 
-LDFLAGS=-T $(STARTUP_DIR)/STM32F103C8T6.ld --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -lc -lgcc
+# Hold the throttle ramp while IMU forward acceleration exceeds this many milli-g.
+# Off by default: check that fwd= on the status line is positive when the board
+# speeds up before enabling it.
+#   make clean && make flash ACCEL_LIMIT_MG=250
+ifdef ACCEL_LIMIT_MG
+CFLAGS += -DACCEL_LIMIT_MG=$(ACCEL_LIMIT_MG)
+endif
+
+# FSR throttle calibration in force units (see src/throttle/throttle.c).
+# Overrides the defaults there without editing the code:
+#   make clean && make flash FSR_REST_FORCE=500 FSR_FULL_FORCE=8000
+ifdef FSR_REST_FORCE
+CFLAGS += -DFSR_REST_FORCE=$(FSR_REST_FORCE)
+endif
+ifdef FSR_FULL_FORCE
+CFLAGS += -DFSR_FULL_FORCE=$(FSR_FULL_FORCE)
+endif
+
+LDFLAGS=-T $(STARTUP_DIR)/STM32F103C8T6.ld --specs=nano.specs --specs=nosys.specs -Wl,--gc-sections -lc -lm -lgcc
 
 SRC_DIR=src
 BIN_DIR=build/bin

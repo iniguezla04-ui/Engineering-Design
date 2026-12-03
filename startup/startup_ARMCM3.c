@@ -11,6 +11,7 @@ extern unsigned int _ebss;
 extern void USART1_ISR(void);
 // Defined in src/config/it.c
 extern void SysTick_Handler(void);
+extern void DMA1_Channel1_IRQHandler(void);
 extern void ADC1_2_IRQHandler(void);
 extern void TIM2_IRQHandler(void);
 extern void SPI1_IRQHandler(void);
@@ -57,6 +58,7 @@ static const isr_t ivt[IVT_ARRAY_SIZE] = {
     [3] = isr_hardfault,
     // Table index = 16 + IRQn
     [15] = SysTick_Handler,     // core exception, drives HAL_Delay()
+    [27] = DMA1_Channel1_IRQHandler, // IRQ 11
     [34] = ADC1_2_IRQHandler,   // IRQ 18
     [44] = TIM2_IRQHandler,     // IRQ 28
     [51] = SPI1_IRQHandler,     // IRQ 35

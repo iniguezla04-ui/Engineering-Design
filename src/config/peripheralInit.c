@@ -1,11 +1,13 @@
 #include "stm32f1xx.h"
 #include "stm32f1xx_hal.h"
+#include "stm32f1xx_hal_adc_ex.h"
 #include "peripheralInit.h"
 
 TIM_HandleTypeDef  htim2;
 ADC_HandleTypeDef  hadc1;
 UART_HandleTypeDef huart1;
 SPI_HandleTypeDef  hspi1;
+DMA_HandleTypeDef  hdma_adc1;
 
 
 
@@ -35,18 +37,24 @@ void ADC1_Init(void)
 {
   ADC_ChannelConfTypeDef ch = {0};
   hadc1.Instance                   = ADC1;
-  hadc1.Init.ScanConvMode          = ADC_SCAN_DISABLE;
+  hadc1.Init.ScanConvMode          = ADC_SCAN_ENABLE;
   hadc1.Init.ContinuousConvMode    = DISABLE;
   hadc1.Init.DiscontinuousConvMode = DISABLE;
   hadc1.Init.ExternalTrigConv      = ADC_SOFTWARE_START;
   hadc1.Init.DataAlign             = ADC_DATAALIGN_RIGHT;
-  hadc1.Init.NbrOfConversion       = 1;
+  hadc1.Init.NbrOfConversion       = 2;
   if (HAL_ADC_Init(&hadc1) != HAL_OK) Error_Handler();
 
   ch.Channel      = ADC_CHANNEL_8;               // PB0 = ADC12_IN8 (J1)
   ch.Rank         = ADC_REGULAR_RANK_1;
   ch.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;
   if (HAL_ADC_ConfigChannel(&hadc1, &ch) != HAL_OK) Error_Handler();
+
+  ch.Channel      = ADC_CHANNEL_9;               // PB1 = ADC12_IN9 (J9)
+  ch.Rank         = ADC_REGULAR_RANK_2;
+  if (HAL_ADC_ConfigChannel(&hadc1, &ch) != HAL_OK) Error_Handler();
+
+  if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK) Error_Handler();
 }
 
 void SPI1_Init(void)
