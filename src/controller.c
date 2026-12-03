@@ -28,7 +28,7 @@
  * instead of 0%, so the ESC capture never sees a DC-low signal either.
  * Override: make PWM_MIN_DUTY_PM=30 */
 #ifndef PWM_MIN_DUTY_PM
-#define PWM_MIN_DUTY_PM 20
+#define PWM_MIN_DUTY_PM 10
 #endif
 #if PWM_MIN_DUTY_PM >= PWM_MAX_DUTY_PM
 #error "PWM_MIN_DUTY_PM must be below PWM_MAX_DUTY_PM"
