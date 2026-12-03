@@ -6,7 +6,8 @@
 /*
  * Throttle shaping without wheel-speed feedback. Pipeline, run once per 1 ms tick:
  *
- *   ADC -> deadband -> expo curve -> pitch trim -> target duty
+ *   ADC -> filter -> linearize to force -> calibrate (rest..full)
+ *       -> deadband with hysteresis -> expo curve -> pitch trim -> target duty
  *       -> asymmetric ramp (optionally held by the IMU accel limit) -> output duty
  *
  * Motor duty roughly sets the speed the motor settles at, so limiting how fast
@@ -16,6 +17,7 @@
  */
 
 typedef struct {
+    uint16_t force;         // filtered, linearized FSR reading (see throttle.c)
     uint16_t target_pm;     // shaped throttle request, before ramping
     uint16_t duty_pm;       // ramped output actually applied to the PWM
     int16_t  trim_percent;  // pitch trim applied to the target

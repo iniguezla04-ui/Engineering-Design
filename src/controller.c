@@ -73,10 +73,10 @@ int main(void) {
 
         const uint32_t scale = 1000U / PRINT_PERIOD_MS;   // counts per period -> Hz
         printf("t=%lu tim=%luHz lat<=%uus | adc8=%4u adc9=%4u (%luHz each) "
-               "pitch=%d cdeg fwd=%d mg | tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
+               "pitch=%d cdeg fwd=%d mg | force=%u tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
                "a=%6d %6d %6d g=%6d %6d %6d (%luHz err=%lu)\r\n",
                HAL_GetTick(), (ticks - last_ticks) * scale, lat,
-               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg,
+               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg, th.force,
                th.target_pm / 10, th.target_pm % 10, th.duty_pm / 10, th.duty_pm % 10,
                th.trim_percent, th.accel_limited ? " LIM" : "", duty / 10, duty % 10,
                s.ax, s.ay, s.az, s.gx, s.gy, s.gz,

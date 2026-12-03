@@ -5,9 +5,31 @@
  * Tune with the wheels off the ground first, watching tgt= and duty= on the
  * status line. */
 
-/* Input shaping */
-#define THROTTLE_DEADBAND_PM   30    // bottom 3% of sensor travel reads as zero
-#define THROTTLE_EXPO_PM      500    // 0 = linear, 1000 = full cubic (soft low end)
+/* FSR input: filter -> linearize -> calibrate -> deadband -> expo
+ *
+ * "Force units" undo the voltage divider (FSR on top, fixed R to GND):
+ *   force = 1024 * adc / (4095 - adc) = 1024 * R_fixed / R_fsr
+ * FSR conductance is roughly proportional to force, so this is close to linear
+ * in force. With R_fixed = 10k: R_fsr 30k -> ~340, 3k -> ~3400, 1k -> ~10240.
+ *
+ * PLACEHOLDERS: measure and replace. Log force= on the status line while a rider
+ * stands normally (REST) and presses as hard as is comfortable (FULL). Can also be
+ * overridden at build time: make FSR_REST_FORCE=500 FSR_FULL_FORCE=8000 */
+#ifndef FSR_REST_FORCE
+#define FSR_REST_FORCE        350   // foot resting normally -> throttle 0
+#endif
+#ifndef FSR_FULL_FORCE
+#define FSR_FULL_FORCE      10000   // hardest comfortable press -> throttle 100%
+#endif
+#define FSR_ADC_CLAMP        4000   // keeps 4095 - adc away from zero (max ~43k units)
+#define FSR_FILTER_SHIFT        4   // IIR, alpha = 1/16 at 1 kHz -> ~16 ms time constant
+
+/* Deadband with hysteresis, on the calibrated 0..1000 scale: the throttle engages
+ * above ON and releases below OFF, so a foot resting at the edge can't chatter. */
+#define THROTTLE_ON_PM         50
+#define THROTTLE_OFF_PM        30
+#define THROTTLE_EXPO_PM      500   // 0 = linear, 1000 = full cubic (soft low end);
+                                    // retune after calibration
 
 /* Pitch trim (moved here from controller.c; same behavior, now applied to the
  * target so it is ramped too) */
@@ -34,13 +56,58 @@
 
 #define PM_TO_PPM 1000U
 
-static uint32_t duty_ppm;   // ramp state, only touched in the TIM2 ISR
+#if FSR_FULL_FORCE <= FSR_REST_FORCE
+#error "FSR_FULL_FORCE must be greater than FSR_REST_FORCE"
+#endif
+#if THROTTLE_OFF_PM >= THROTTLE_ON_PM
+#error "THROTTLE_OFF_PM must be below THROTTLE_ON_PM"
+#endif
+
+/* State, only touched in the TIM2 ISR */
+static uint32_t duty_ppm;          // ramp output
+static uint32_t adc_filt_q;        // filtered ADC, scaled by 2^FSR_FILTER_SHIFT
+static uint8_t  filter_primed;
+static uint8_t  engaged;           // deadband hysteresis state
+
 static volatile throttle_status_t status;
 
+static uint32_t filter_adc(uint16_t adc)
+{
+    const uint32_t in_q = (uint32_t)adc << FSR_FILTER_SHIFT;
+    if (!filter_primed) {
+        adc_filt_q = in_q;
+        filter_primed = 1;
+    } else {
+        // filt += (in - filt) / 2^shift, done in signed math
+        adc_filt_q = (uint32_t)((int32_t)adc_filt_q +
+                                (((int32_t)in_q - (int32_t)adc_filt_q) >> FSR_FILTER_SHIFT));
+    }
+    return adc_filt_q >> FSR_FILTER_SHIFT;
+}
+
+/* Undo the divider: 1024 * adc / (4095 - adc), roughly proportional to force. */
+static uint32_t adc_to_force(uint32_t adc)
+{
+    if (adc > FSR_ADC_CLAMP) adc = FSR_ADC_CLAMP;
+    return adc * 1024U / (4095U - adc);
+}
+
+/* Map REST..FULL force to 0..1000. */
+static uint32_t calibrate(uint32_t force)
+{
+    if (force <= FSR_REST_FORCE) return 0;
+    if (force >= FSR_FULL_FORCE) return 1000;
+    return (force - FSR_REST_FORCE) * 1000U / (FSR_FULL_FORCE - FSR_REST_FORCE);
+}
+
+/* Engage above ON, release below OFF; rescale so engaged output starts near 0. */
 static uint32_t apply_deadband(uint32_t x_pm)
 {
-    if (x_pm <= THROTTLE_DEADBAND_PM) return 0;
-    return (x_pm - THROTTLE_DEADBAND_PM) * 1000U / (1000U - THROTTLE_DEADBAND_PM);
+    if (!engaged && x_pm >= THROTTLE_ON_PM) engaged = 1;
+    else if (engaged && x_pm < THROTTLE_OFF_PM) engaged = 0;
+
+    if (!engaged) return 0;
+    return (x_pm - THROTTLE_OFF_PM) * 1000U / (1000U - THROTTLE_OFF_PM);
 }
 
 /* Blend of linear and cubic: fine control at small inputs, still reaches 100%. */
@@ -64,9 +131,9 @@ static int32_t pitch_trim_percent(int32_t pitch_cdeg)
 uint16_t throttle_update(uint16_t adc_raw, int16_t pitch_cdeg, int16_t fwd_accel_mg)
 {
     /* 1. Shape the request */
-    uint32_t x = (uint32_t)adc_raw * 1000U / 4095U;
-    if (x > 1000U) x = 1000U;
-    uint32_t target = apply_expo(apply_deadband(x));
+    const uint32_t adc   = filter_adc(adc_raw);
+    const uint32_t force = adc_to_force(adc);
+    uint32_t target = apply_expo(apply_deadband(calibrate(force)));
 
     int32_t trim = pitch_trim_percent(pitch_cdeg);
     target = target * (uint32_t)(100 + trim) / 100U;
@@ -95,6 +162,7 @@ uint16_t throttle_update(uint16_t adc_raw, int16_t pitch_cdeg, int16_t fwd_accel
 
     const uint16_t duty_pm = (uint16_t)(duty_ppm / PM_TO_PPM);
 
+    status.force         = (uint16_t)force;
     status.target_pm     = (uint16_t)target;
     status.duty_pm       = duty_pm;
     status.trim_percent  = (int16_t)trim;
