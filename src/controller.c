@@ -14,6 +14,16 @@
 #define PWM_SWEEP_STEP_MS 50  // sweep test: ms per 1% step (10 s per full cycle)
 #endif
 
+/* Upper duty limit, per mille, applied to every mode (throttle and scope tests).
+ * Keeps a short low pulse in each period so the ESC capture always sees edges
+ * instead of a DC-high signal. Override: make PWM_MAX_DUTY_PM=950 */
+#ifndef PWM_MAX_DUTY_PM
+#define PWM_MAX_DUTY_PM 980
+#endif
+#if PWM_MAX_DUTY_PM > 1000
+#error "PWM_MAX_DUTY_PM is per mille and must be <= 1000"
+#endif
+
 extern TIM_HandleTypeDef htim2;
 extern ADC_HandleTypeDef hadc1;
 
@@ -115,6 +125,8 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     uint16_t duty_pm = throttle_update(adc_in8, imu_pitch_cdeg(), imu_fwd_accel_mg());
     uint32_t ccr = (uint32_t)duty_pm * pwm_period / 1000U;
 #endif
+    const uint32_t ccr_max = (uint32_t)(PWM_MAX_DUTY_PM) * (__HAL_TIM_GET_AUTORELOAD(htim) + 1U) / 1000U;
+    if (ccr > ccr_max) ccr = ccr_max;
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_2, ccr);
 
     if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_dma_values, 2U) != HAL_OK) Error_Handler();

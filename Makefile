@@ -24,6 +24,12 @@ ifdef PWM_SWEEP_STEP_MS
 CFLAGS += -DPWM_SWEEP_STEP_MS=$(PWM_SWEEP_STEP_MS)
 endif
 
+# Cap on PWM duty in per mille (default 980 = 98%, see src/controller.c), so the
+# ESC never sees a DC-high signal:  make clean && make flash PWM_MAX_DUTY_PM=950
+ifdef PWM_MAX_DUTY_PM
+CFLAGS += -DPWM_MAX_DUTY_PM=$(PWM_MAX_DUTY_PM)
+endif
+
 # Hold the throttle ramp while IMU forward acceleration exceeds this many milli-g.
 # Off by default: check that fwd= on the status line is positive when the board
 # speeds up before enabling it.
