@@ -24,6 +24,11 @@ ifdef PWM_SWEEP_STEP_MS
 CFLAGS += -DPWM_SWEEP_STEP_MS=$(PWM_SWEEP_STEP_MS)
 endif
 
+ifdef DEBUG
+CFLAGS += -DDEBUG
+endif
+
+
 # Cap on PWM duty in per mille (default 980 = 98%, see src/controller.c), so the
 # ESC never sees a DC-high signal:  make clean && make flash PWM_MAX_DUTY_PM=950
 ifdef PWM_MAX_DUTY_PM
@@ -43,8 +48,16 @@ ifdef ACCEL_LIMIT_MG
 CFLAGS += -DACCEL_LIMIT_MG=$(ACCEL_LIMIT_MG)
 endif
 
+# FSR calibration: rest measured at power-up, full learned while riding (see
+# src/throttle/throttle.c). On by default; turn it off
+# to use the fixed FSR_REST_FORCE/FSR_FULL_FORCE below:  make clean && make flash FSR_AUTOCAL=0
+ifdef FSR_AUTOCAL
+CFLAGS += -DFSR_AUTOCAL=$(FSR_AUTOCAL)
+endif
+
 # FSR throttle calibration in force units (see src/throttle/throttle.c).
-# Overrides the defaults there without editing the code:
+# FSR_FULL_FORCE is the starting full level; FSR_REST_FORCE is used with
+# calibration off. Override without editing code:
 #   make clean && make flash FSR_REST_FORCE=500 FSR_FULL_FORCE=8000
 ifdef FSR_REST_FORCE
 CFLAGS += -DFSR_REST_FORCE=$(FSR_REST_FORCE)
