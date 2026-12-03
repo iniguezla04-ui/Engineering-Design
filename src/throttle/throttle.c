@@ -19,7 +19,7 @@
 #define FSR_REST_FORCE        350   // foot resting normally -> throttle 0
 #endif
 #ifndef FSR_FULL_FORCE
-#define FSR_FULL_FORCE      10000   // hardest comfortable press -> throttle 100%
+#define FSR_FULL_FORCE      20000   // hardest comfortable press -> throttle 100% (measured ~20k)
 #endif
 #define FSR_ADC_CLAMP        4000   // keeps 4095 - adc away from zero (max ~43k units)
 #define FSR_FILTER_SHIFT        4   // IIR, alpha = 1/16 at 1 kHz -> ~16 ms time constant
