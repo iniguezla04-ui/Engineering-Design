@@ -12,17 +12,42 @@
  * FSR conductance is roughly proportional to force, so this is close to linear
  * in force. With R_fixed = 10k: R_fsr 30k -> ~340, 3k -> ~3400, 1k -> ~10240.
  *
- * PLACEHOLDERS: measure and replace. Log force= on the status line while a rider
- * stands normally (REST) and presses as hard as is comfortable (FULL). Can also be
- * overridden at build time: make FSR_REST_FORCE=500 FSR_FULL_FORCE=8000 */
+ * The rest level is measured at power-up and the full level is learned while
+ * riding (see "Calibration" below). FSR_FULL_FORCE is the starting full level;
+ * FSR_REST_FORCE is only used with calibration off.
+ * Override at build time: make FSR_REST_FORCE=500 FSR_FULL_FORCE=8000 */
 #ifndef FSR_REST_FORCE
 #define FSR_REST_FORCE        350   // foot resting normally -> throttle 0
 #endif
 #ifndef FSR_FULL_FORCE
-#define FSR_FULL_FORCE      10000   // hardest comfortable press -> throttle 100%
+#define FSR_FULL_FORCE      20000   // starting full level: this force -> 100% (measured ~20k)
 #endif
 #define FSR_ADC_CLAMP        4000   // keeps 4095 - adc away from zero (max ~43k units)
 #define FSR_FILTER_SHIFT        4   // IIR, alpha = 1/16 at 1 kHz -> ~16 ms time constant
+
+/* Calibration, no rider interaction beyond standing still at power-up:
+ *   SETTLE  1.5 s  filter and rider settle (rider stands normally, or board is empty)
+ *   REST    2 s    the highest force seen + margin becomes the rest level (0%).
+ *                  If that peak is above FSR_CAL_REST_MAX the sensor was being
+ *                  pressed, so it goes back to SETTLE and measures again.
+ *   RELEASE        output stays zero until the request is inside the deadband,
+ *                  so the board can't launch if the sensor was pressed at boot
+ *   RUN            normal throttle. The full level (100%) starts at FSR_FULL_FORCE
+ *                  and rises to the hardest *sustained* press seen, measured on a
+ *                  slow (~256 ms) filter so bumps and impacts don't count. It never
+ *                  falls, so the throttle can only get less sensitive during a ride.
+ * Everything is relearned at each power-up. Disable with: make FSR_AUTOCAL=0 */
+#ifndef FSR_AUTOCAL
+#define FSR_AUTOCAL             1
+#endif
+#define FSR_CAL_SETTLE_MS    1500
+#define FSR_CAL_REST_MS      2000
+#define FSR_CAL_REST_MARGIN_PERCENT 20   // rest level = peak at rest + 20%...
+#define FSR_CAL_REST_MARGIN_MIN    100   // ...but at least +100 units (noise when unloaded)
+#define FSR_CAL_MIN_SPAN          2000   // full level is kept at least this far above rest
+#define FSR_CAL_REST_MAX          5000   // rest peak above this = sensor pressed at boot:
+                                         // measure again instead of accepting it
+#define FSR_LEARN_SHIFT              8   // slow IIR for learning full: 1/256 at 1 kHz -> ~256 ms
 
 /* Deadband with hysteresis, on the calibrated 0..1000 scale: the throttle engages
  * above ON and releases below OFF, so a foot resting at the edge can't chatter. */
@@ -68,6 +93,12 @@ static uint32_t duty_ppm;          // ramp output
 static uint32_t adc_filt_q;        // filtered ADC, scaled by 2^FSR_FILTER_SHIFT
 static uint8_t  filter_primed;
 static uint8_t  engaged;           // deadband hysteresis state
+static uint32_t rest_force = FSR_REST_FORCE;   // active calibration
+static uint32_t full_force = FSR_FULL_FORCE;
+static uint8_t  cal_phase = FSR_AUTOCAL ? CAL_SETTLE : CAL_RELEASE;
+static uint32_t learn_filt_q;      // slow-filtered force, scaled by 2^FSR_LEARN_SHIFT
+static uint32_t cal_ticks;         // ticks spent in the current phase
+static uint32_t cal_peak;          // highest force seen in the current phase
 
 static volatile throttle_status_t status;
 
@@ -92,12 +123,84 @@ static uint32_t adc_to_force(uint32_t adc)
     return adc * 1024U / (4095U - adc);
 }
 
-/* Map REST..FULL force to 0..1000. */
+/* Map rest..full force to 0..1000. */
 static uint32_t calibrate(uint32_t force)
 {
-    if (force <= FSR_REST_FORCE) return 0;
-    if (force >= FSR_FULL_FORCE) return 1000;
-    return (force - FSR_REST_FORCE) * 1000U / (FSR_FULL_FORCE - FSR_REST_FORCE);
+    if (force <= rest_force) return 0;
+    if (force >= full_force) return 1000;
+    return (force - rest_force) * 1000U / (full_force - rest_force);
+}
+
+static void cal_enter(cal_phase_t phase)
+{
+    cal_phase = (uint8_t)phase;
+    cal_ticks = 0;
+    cal_peak  = 0;
+}
+
+/* Raises the full level to the hardest sustained press. Called every tick in RUN. */
+static void learn_full(uint32_t force)
+{
+    const uint32_t in_q = force << FSR_LEARN_SHIFT;   // force <= ~43k, fits easily
+    learn_filt_q = (uint32_t)((int32_t)learn_filt_q +
+                              (((int32_t)in_q - (int32_t)learn_filt_q) >> FSR_LEARN_SHIFT));
+    const uint32_t sustained = learn_filt_q >> FSR_LEARN_SHIFT;
+    if (sustained > full_force) full_force = sustained;
+}
+
+/* Runs the calibration. Returns 1 while the output must be held at zero. */
+static uint8_t cal_step(uint32_t force)
+{
+    cal_ticks++;
+    if (force > cal_peak) cal_peak = force;
+
+    switch (cal_phase) {
+    case CAL_SETTLE:
+        if (cal_ticks >= FSR_CAL_SETTLE_MS) cal_enter(CAL_REST);
+        break;
+
+    case CAL_REST:
+        if (cal_ticks >= FSR_CAL_REST_MS) {
+            if (cal_peak > FSR_CAL_REST_MAX) {   // pressed during boot: try again
+                cal_enter(CAL_SETTLE);
+                break;
+            }
+            uint32_t margin = cal_peak * FSR_CAL_REST_MARGIN_PERCENT / 100U;
+            if (margin < FSR_CAL_REST_MARGIN_MIN) margin = FSR_CAL_REST_MARGIN_MIN;
+            rest_force = cal_peak + margin;
+            // A heavy rider (or a sensor preloaded by the mount) can rest above the
+            // starting full level: keep a usable span above rest.
+            if (full_force < rest_force + FSR_CAL_MIN_SPAN) full_force = rest_force + FSR_CAL_MIN_SPAN;
+            cal_enter(CAL_RELEASE);
+        }
+        break;
+
+    case CAL_RELEASE:
+        // Arm only once the request is inside the deadband, so a sensor pressed at
+        // power-up doesn't launch the board.
+        if (calibrate(force) < THROTTLE_OFF_PM) {
+            learn_filt_q = force << FSR_LEARN_SHIFT;
+            cal_enter(CAL_RUN);
+        }
+        break;
+
+    case CAL_RUN:
+#if FSR_AUTOCAL
+        learn_full(force);
+#endif
+        break;
+
+    default:
+        break;
+    }
+    return cal_phase != CAL_RUN;
+}
+
+static uint16_t cal_ms_left(void)
+{
+    uint32_t len = cal_phase == CAL_SETTLE ? FSR_CAL_SETTLE_MS
+                 : cal_phase == CAL_REST   ? FSR_CAL_REST_MS : 0;
+    return (uint16_t)(len > cal_ticks ? len - cal_ticks : 0);
 }
 
 /* Engage above ON, release below OFF; rescale so engaged output starts near 0. */
@@ -133,11 +236,13 @@ uint16_t throttle_update(uint16_t adc_raw, int16_t pitch_cdeg, int16_t fwd_accel
     /* 1. Shape the request */
     const uint32_t adc   = filter_adc(adc_raw);
     const uint32_t force = adc_to_force(adc);
-    uint32_t target = apply_expo(apply_deadband(calibrate(force)));
+    const uint8_t  hold  = cal_step(force);
+    uint32_t target = hold ? 0 : apply_expo(apply_deadband(calibrate(force)));
 
     int32_t trim = pitch_trim_percent(pitch_cdeg);
     target = target * (uint32_t)(100 + trim) / 100U;
     if (target > 1000U) target = 1000U;
+    if (hold) target = 0;   // pitch trim can't add duty during calibration either
 
     /* 2. Ramp the output toward it */
     const uint32_t target_ppm = target * PM_TO_PPM;
@@ -162,6 +267,10 @@ uint16_t throttle_update(uint16_t adc_raw, int16_t pitch_cdeg, int16_t fwd_accel
 
     const uint16_t duty_pm = (uint16_t)(duty_ppm / PM_TO_PPM);
 
+    status.cal.phase         = cal_phase;
+    status.cal.rest_force    = (uint16_t)rest_force;
+    status.cal.full_force    = (uint16_t)full_force;
+    status.cal.ms_left       = cal_ms_left();
     status.force         = (uint16_t)force;
     status.target_pm     = (uint16_t)target;
     status.duty_pm       = duty_pm;

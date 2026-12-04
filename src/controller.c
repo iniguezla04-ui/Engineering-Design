@@ -14,6 +14,26 @@
 #define PWM_SWEEP_STEP_MS 50  // sweep test: ms per 1% step (10 s per full cycle)
 #endif
 
+/* Upper duty limit, per mille, applied to every mode (throttle and scope tests).
+ * Keeps a short low pulse in each period so the ESC capture always sees edges
+ * instead of a DC-high signal. Override: make PWM_MAX_DUTY_PM=950 */
+#ifndef PWM_MAX_DUTY_PM
+#define PWM_MAX_DUTY_PM 980
+#endif
+#if PWM_MAX_DUTY_PM > 1000
+#error "PWM_MAX_DUTY_PM is per mille and must be <= 1000"
+#endif
+
+/* Lower duty limit, per mille, applied to every mode. Zero throttle outputs this
+ * instead of 0%, so the ESC capture never sees a DC-low signal either.
+ * Override: make PWM_MIN_DUTY_PM=30 */
+#ifndef PWM_MIN_DUTY_PM
+#define PWM_MIN_DUTY_PM 10
+#endif
+#if PWM_MIN_DUTY_PM >= PWM_MAX_DUTY_PM
+#error "PWM_MIN_DUTY_PM must be below PWM_MAX_DUTY_PM"
+#endif
+
 extern TIM_HandleTypeDef htim2;
 extern ADC_HandleTypeDef hadc1;
 
@@ -24,6 +44,34 @@ static volatile uint16_t adc_in9;
 static volatile uint32_t adc_count;
 static volatile uint32_t tim_ticks;
 static volatile uint16_t tim_latency_max;   // us from TIM2 update event to callback
+
+#if !defined(PWM_TEST_SWEEP) && !defined(PWM_TEST_DUTY)
+/* Prints one line each time the startup calibration changes phase. */
+static void print_cal_prompt(const throttle_cal_t *cal)
+{
+    static int last_phase = -1;
+    if (cal->phase == last_phase) return;
+    last_phase = cal->phase;
+
+    switch (cal->phase) {
+    case CAL_SETTLE:
+        printf("cal: stand still on the board, don't press the sensor (%u ms)\r\n", cal->ms_left);
+        break;
+    case CAL_REST:
+        printf("cal: measuring rest level (%u ms)\r\n", cal->ms_left);
+        break;
+    case CAL_RELEASE:
+        printf("cal: rest=%u. Waiting for the sensor to be released\r\n", cal->rest_force);
+        break;
+    case CAL_RUN:
+        printf("cal: throttle armed (rest=%u, full starts at %u and learns)\r\n",
+               cal->rest_force, cal->full_force);
+        break;
+    default:
+        break;
+    }
+}
+#endif
 
 int main(void) {
 
@@ -67,20 +115,25 @@ int main(void) {
         int16_t fwd_mg = imu_fwd_accel_mg();
         throttle_status_t th;
         throttle_get_status(&th);
+#if !defined(PWM_TEST_SWEEP) && !defined(PWM_TEST_DUTY)
+        print_cal_prompt(&th.cal);
+#endif
 
         uint32_t ccr  = __HAL_TIM_GET_COMPARE(&htim2, TIM_CHANNEL_2);
         uint32_t duty = ccr * 1000U / (__HAL_TIM_GET_AUTORELOAD(&htim2) + 1U);   // per mille
 
+#ifdef DEBUG
         const uint32_t scale = 1000U / PRINT_PERIOD_MS;   // counts per period -> Hz
         printf("t=%lu tim=%luHz lat<=%uus | adc8=%4u adc9=%4u (%luHz each) "
-               "pitch=%d cdeg fwd=%d mg | force=%u tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
+               "pitch=%d cdeg fwd=%d mg | force=%u cal=%u..%u tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
                "a=%6d %6d %6d g=%6d %6d %6d (%luHz err=%lu)\r\n",
                HAL_GetTick(), (ticks - last_ticks) * scale, lat,
-               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg, th.force,
+               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg, th.force, th.cal.rest_force, th.cal.full_force,
                th.target_pm / 10, th.target_pm % 10, th.duty_pm / 10, th.duty_pm % 10,
                th.trim_percent, th.accel_limited ? " LIM" : "", duty / 10, duty % 10,
                s.ax, s.ay, s.az, s.gx, s.gy, s.gz,
                (nimu - last_imu) * scale, imu_errors());
+#endif
 
         last_ticks = ticks;
         last_adc   = nadc;
@@ -115,6 +168,10 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim) {
     uint16_t duty_pm = throttle_update(adc_in8, imu_pitch_cdeg(), imu_fwd_accel_mg());
     uint32_t ccr = (uint32_t)duty_pm * pwm_period / 1000U;
 #endif
+    const uint32_t ccr_max = (uint32_t)(PWM_MAX_DUTY_PM) * (__HAL_TIM_GET_AUTORELOAD(htim) + 1U) / 1000U;
+    const uint32_t ccr_min = (uint32_t)(PWM_MIN_DUTY_PM) * (__HAL_TIM_GET_AUTORELOAD(htim) + 1U) / 1000U;
+    if (ccr > ccr_max) ccr = ccr_max;
+    if (ccr < ccr_min) ccr = ccr_min;
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_2, ccr);
 
     if (HAL_ADC_Start_DMA(&hadc1, (uint32_t *)adc_dma_values, 2U) != HAL_OK) Error_Handler();
