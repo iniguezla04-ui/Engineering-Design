@@ -45,6 +45,34 @@ static volatile uint32_t adc_count;
 static volatile uint32_t tim_ticks;
 static volatile uint16_t tim_latency_max;   // us from TIM2 update event to callback
 
+#if !defined(PWM_TEST_SWEEP) && !defined(PWM_TEST_DUTY)
+/* Prints one line each time the startup calibration changes phase. */
+static void print_cal_prompt(const throttle_cal_t *cal)
+{
+    static int last_phase = -1;
+    if (cal->phase == last_phase) return;
+    last_phase = cal->phase;
+
+    switch (cal->phase) {
+    case CAL_SETTLE:
+        printf("cal: stand still on the board, don't press the sensor (%u ms)\r\n", cal->ms_left);
+        break;
+    case CAL_REST:
+        printf("cal: measuring rest level (%u ms)\r\n", cal->ms_left);
+        break;
+    case CAL_RELEASE:
+        printf("cal: rest=%u. Waiting for the sensor to be released\r\n", cal->rest_force);
+        break;
+    case CAL_RUN:
+        printf("cal: throttle armed (rest=%u, full starts at %u and learns)\r\n",
+               cal->rest_force, cal->full_force);
+        break;
+    default:
+        break;
+    }
+}
+#endif
+
 int main(void) {
 
     HAL_Init();
@@ -87,20 +115,25 @@ int main(void) {
         int16_t fwd_mg = imu_fwd_accel_mg();
         throttle_status_t th;
         throttle_get_status(&th);
+#if !defined(PWM_TEST_SWEEP) && !defined(PWM_TEST_DUTY)
+        print_cal_prompt(&th.cal);
+#endif
 
         uint32_t ccr  = __HAL_TIM_GET_COMPARE(&htim2, TIM_CHANNEL_2);
         uint32_t duty = ccr * 1000U / (__HAL_TIM_GET_AUTORELOAD(&htim2) + 1U);   // per mille
 
+#ifdef DEBUG
         const uint32_t scale = 1000U / PRINT_PERIOD_MS;   // counts per period -> Hz
         printf("t=%lu tim=%luHz lat<=%uus | adc8=%4u adc9=%4u (%luHz each) "
-               "pitch=%d cdeg fwd=%d mg | force=%u tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
+               "pitch=%d cdeg fwd=%d mg | force=%u cal=%u..%u tgt=%u.%u%% duty=%u.%u%% trim=%d%%%s pwm=%lu.%lu%% | "
                "a=%6d %6d %6d g=%6d %6d %6d (%luHz err=%lu)\r\n",
                HAL_GetTick(), (ticks - last_ticks) * scale, lat,
-               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg, th.force,
+               adc8, adc9, (nadc - last_adc) * scale, pitch_cdeg, fwd_mg, th.force, th.cal.rest_force, th.cal.full_force,
                th.target_pm / 10, th.target_pm % 10, th.duty_pm / 10, th.duty_pm % 10,
                th.trim_percent, th.accel_limited ? " LIM" : "", duty / 10, duty % 10,
                s.ax, s.ay, s.az, s.gx, s.gy, s.gz,
                (nimu - last_imu) * scale, imu_errors());
+#endif
 
         last_ticks = ticks;
         last_adc   = nadc;
