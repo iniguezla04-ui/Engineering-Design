@@ -1,6 +1,8 @@
 # Telemetry Data Format
 
-Data path:
+> **Implementation status:** This document specifies the intended interface. The current firmware does not emit the structured `$T` samples below, and `TelemetryServer.java` does not yet read serial data or expose the documented API endpoints.
+
+Proposed data path:
 
 ```
 STM32 --(serial, NMEA-style lines)--> TelemetryServer (Java) --(HTTP, JSON)--> browser

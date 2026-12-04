@@ -1,1 +1,10 @@
 build/
+telemetry_server/target/
+
+# KiCad local state
+*.kicad_prl
+*.lck
+
+# Operating-system files
+.DS_Store
+Thumbs.db
